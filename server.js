@@ -1,158 +1,102 @@
 const express = require('express');
-const { Sequelize, DataTypes } = require('sequelize');
 const path = require('path');
-
 const app = express();
 const PORT = 3000;
 
-app.set('view engine', 'ejs');
-app.set('views', path.join(__dirname, 'views'));
+// Middleware для статических файлов
+app.use(express.static('public'));
+app.use(express.json());
 
-const sequelize = new Sequelize({
-    dialect: 'sqlite',
-    storage: 'database.sqlite', 
+// Хранилище данных в памяти
+let data = [
+    { id: 1, name: "Пример записи 1", description: "Описание 1", value: 100, createdBy: "admin", createdAt: "2024-01-15" },
+    { id: 2, name: "Пример записи 2", description: "Описание 2", value: 200, createdBy: "user", createdAt: "2024-01-16" }
+];
+
+// Тестовые пользователи
+const USERS = [
+    { id: 1, username: 'admin', password: 'admin123', role: 'admin' },
+    { id: 2, username: 'user', password: 'user123', role: 'user' },
+    { id: 3, username: 'guest', password: 'guest123', role: 'guest' }
+];
+
+// API Routes
+app.get('/api/data', (req, res) => {
+    res.json(data);
 });
 
-const Product = sequelize.define('Product', { 
-    name: {type: DataTypes.STRING, allowNull: false},
-    price: {type: DataTypes.FLOAT, allowNull: false},
-});
-const Category = sequelize.define('Category', { 
-    name: {type: DataTypes.STRING, allowNull: false}
-});
-
-const Supplier = sequelize.define('Supplier', {
-    name: { type: DataTypes.STRING, allowNull: false},
-    contact: {type: DataTypes.STRING },
-});
-
-// Устанавливаем связи между таблицами
-Product.belongsTo(Category);
-Product.belongsTo(Supplier);
-Category.hasMany(Product);
-Supplier.hasMany(Product);
-
-// ИСПРАВЛЕНИЕ: Главный роут - переименовал product в products
-app.get('/', async (req, res) => {
-    try {
-        const products = await Product.findAll({
-            include: [Category, Supplier],
-        });
-        res.render('index', { products: products }); // ← ИСПРАВЛЕНО
-    } catch (error) {
-        console.error('Error fetching products:', error);
-        res.status(500).send('Internal Server Error');
-    }
+app.post('/api/data', (req, res) => {
+    const newItem = {
+        id: Date.now(),
+        name: req.body.name,
+        description: req.body.description,
+        value: req.body.value,
+        createdBy: req.body.username,
+        createdAt: new Date().toLocaleDateString('ru-RU')
+    };
+    data.push(newItem);
+    res.json({ success: true, item: newItem });
 });
 
-// Форма для добавления категории
-app.get('/add-category', (req, res) => {
-    res.render('add-category');
-});
-
-// Форма для добавления поставщика
-app.get('/add-supplier', (req, res) => {
-    res.render('add-supplier');
-});
-
-app.get('/add-product', async (req, res) => {
-    try {
-        const categories = await Category.findAll();
-        const suppliers = await Supplier.findAll();
-        res.render('add-product', { categories, suppliers});
-    } catch (error) {
-        console.error('Error fetching categories or suppliers:', error);
-        res.status(500).send('Internal Server Error');
-    }
-});
-
-// Обработка отправки новой категории
-app.post('/add-category', express.urlencoded({ extended: true }), async (req, res) => {
-    const {name} = req.body;
-    if (name) {
-        await Category.create({name});
-    }
-    res.redirect('/');
-});
-
-app.post('/add-supplier', express.urlencoded ({extended: true}), async (req, res) => {
-    const { name, contact} = req.body;
-    if (name) {
-        await Supplier.create({ name, contact });
-    }
-    res.redirect('/');
-});
-
-app.post('/add-product', express.urlencoded({extended: true }), async (req, res) => {
-    const { name, price, categoryId, supplierId } = req.body;
-
-    if (name && price && categoryId && supplierId) {
-        try {
-            await Product.create({
-                name,
-                price,
-                CategoryId: categoryId,
-                SupplierId: supplierId,
-            });
-            res.redirect('/');
-        } catch (error) {
-            console.error('Error adding product:', error);
-            res.status(500).send('Internal Server Error');
-        } 
+app.put('/api/data/:id', (req, res) => {
+    const id = parseInt(req.params.id);
+    const index = data.findIndex(item => item.id === id);
+    
+    if (index !== -1) {
+        data[index] = { ...data[index], ...req.body };
+        res.json({ success: true, item: data[index] });
     } else {
-            res.status(400).send('All fields are required');
+        res.status(404).json({ success: false, message: 'Запись не найдена' });
     }
-
 });
 
-app.post('/delete-product/:id', async (req, res) => {
-    try {
-        const productId = req.params.id;
-        await Product.destroy({
-            where: { id: productId },
+app.delete('/api/data/:id', (req, res) => {
+    const id = parseInt(req.params.id);
+    data = data.filter(item => item.id !== id);
+    res.json({ success: true });
+});
+
+app.post('/api/login', (req, res) => {
+    const { username, password } = req.body;
+    const user = USERS.find(u => u.username === username && u.password === password);
+    
+    if (user) {
+        res.json({ 
+            success: true, 
+            user: { 
+                id: user.id,
+                username: user.username, 
+                role: user.role 
+            } 
         });
-        res.redirect('/');
-    } catch (error) {
-        console.error('Error deleting product:', error);
-        res.status(500).send('Internal Server Error');
+    } else {
+        res.status(401).json({ success: false, message: 'Неверные учетные данные' });
     }
 });
 
-app.post('/edit-product/:id', express.urlencoded({extended: true }), async (req, res) => {
-    try {
-        const productId = req.params.id;
-        const { name, price, categoryId, supplierId} = req.body;
-        
-        await Product.update(
-            { name, price, CategoryId: categoryId, SupplierId: supplierId},
-            { where: { id: productId} }
-        );
-        
-        res.redirect('/');
-    } catch (error) {
-        console.error('Error updating product:', error);
-        res.status(500).send('Internal Server Error');
-    }
+// Главная страница - страница входа
+app.get('/', (req, res) => {
+    res.sendFile(path.join(__dirname, 'public', 'login.html'));
 });
 
-// Синхронизация базы данных и запуск сервера
-(async () => {
-    try {
-        await sequelize.sync({ force: true }); // Создание таблиц с очисткой
+// Страницы для разных ролей
+app.get('/admin', (req, res) => {
+    res.sendFile(path.join(__dirname, 'public', 'admin.html'));
+});
 
-        // Заполнение таблиц данными
-        const category1 = await Category.create({name: 'Electronics' });
-        const category2 = await Category.create({name: 'Books' });
+app.get('/user', (req, res) => {
+    res.sendFile(path.join(__dirname, 'public', 'user.html'));
+});
 
-        const supplier1 = await Supplier.create({ name: 'TechCorp', contact: 'techcorp@example.com' });
-        const supplier2 = await Supplier.create({name: 'BookStore', contact: 'contact@bookstore.com'});
+app.get('/guest', (req, res) => {
+    res.sendFile(path.join(__dirname, 'public', 'guest.html'));
+});
 
-        await Product.create({ name: 'Laptop', price: 1200.99, CategoryId: category1.id, SupplierId: supplier1.id }); 
-        await Product.create({ name: 'Smartphone', price: 799.49, CategoryId: category1.id, SupplierId: supplier1.id });
-        await Product.create({ name: 'Science Fiction Book', price: 19.99, CategoryId: category2.id, SupplierId: supplier2.id});
-        
-        app.listen(PORT, () => console.log(`Server is running on http://localhost:${PORT}`));
-    } catch (error) {
-        console.error('Error initializing the application:', error);
-    }
-})();
+app.listen(PORT, () => {
+    console.log(`🚀 Сервер запущен на http://localhost:${PORT}`);
+    console.log(`📱 Открывайте http://localhost:${PORT} для входа в систему`);
+    console.log(`👥 Тестовые пользователи:`);
+    console.log(`   Админ: admin / admin123 → переходит на /admin`);
+    console.log(`   Пользователь: user / user123 → переходит на /user`);
+    console.log(`   Гость: guest / guest123 → переходит на /guest`);
+});
